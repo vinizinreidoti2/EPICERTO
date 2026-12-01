@@ -40,29 +40,47 @@ if ($method === 'POST') {
     }
 
     if ($acao === 'atualizar_ca') {
+        $numeroCa   = !empty(trim($data['numero_ca'] ?? '')) ? trim($data['numero_ca']) : 'Pendente';
+        $validadeCa = !empty($data['validade_ca']) ? $data['validade_ca'] : null;
+
         $stmt = $pdo->prepare("UPDATE epis SET numero_ca = ?, validade_ca = ? WHERE id = ?");
-        $stmt->execute([$data['numero_ca'], $data['validade_ca'], $data['id']]);
+        $stmt->execute([$numeroCa, $validadeCa, $data['id']]);
         echo json_encode(["status" => "ok", "mensagem" => "CA atualizado com sucesso."]);
         exit;
     }
 
     // Cadastro de novo EPI com CA e validade
+    $nome          = trim($data['nome'] ?? '');
+    $numeroCa      = !empty(trim($data['numero_ca'] ?? '')) ? trim($data['numero_ca']) : 'Pendente';
+    $validadeCa    = !empty($data['validade_ca']) ? $data['validade_ca'] : null;
+    $quantidade    = (int)($data['quantidade'] ?? 0);
+    $estoqueMinimo = (int)($data['estoque_minimo'] ?? 5);
+
+    if ($nome === '') {
+        http_response_code(400);
+        echo json_encode(["status" => "erro", "mensagem" => "O nome do EPI é obrigatório."]);
+        exit;
+    }
+
     try {
         $stmt = $pdo->prepare("
             INSERT INTO epis (nome, numero_ca, validade_ca, quantidade, estoque_minimo, status) 
             VALUES (?, ?, ?, ?, ?, 'ativo')
         ");
         $stmt->execute([
-            $data['nome'],
-            $data['numero_ca'],
-            $data['validade_ca'],
-            (int)$data['quantidade'],
-            (int)$data['estoque_minimo']
+            $nome,
+            $numeroCa,
+            $validadeCa,
+            $quantidade,
+            $estoqueMinimo
         ]);
         echo json_encode(["status" => "ok", "mensagem" => "EPI cadastrado com sucesso."]);
     } catch (PDOException $e) {
         http_response_code(400);
-        echo json_encode(["status" => "erro", "mensagem" => "Erro ao cadastrar EPI (verifique se o nome já existe)."]);
+        $msg = ($e->getCode() == 23000)
+            ? "Já existe um EPI cadastrado com esse nome."
+            : "Erro ao cadastrar EPI: " . $e->getMessage();
+        echo json_encode(["status" => "erro", "mensagem" => $msg]);
     }
     exit;
 }

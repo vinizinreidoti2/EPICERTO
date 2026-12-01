@@ -397,10 +397,6 @@
         </div>
         <h3 class="text-xl font-extrabold text-slate-900 mb-1">Termo de Ciência e Responsabilidade de EPI</h3>
         <p class="text-xs text-slate-500 mb-4">Leia atentamente as normas obrigatórias antes de acessar o sistema.</p>
-        if (usuarioConectado.perfil === 'funcionario') {
-            const okTermo = await verificarTermoNr6();
-            if (!okTermo) return;
-        }
         <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 max-h-56 overflow-y-auto text-xs text-slate-700 leading-relaxed space-y-2.5 mb-4 text-justify">
             <p><strong>1. Obrigações do Colaborador (Item 6.7.1 da NR-6):</strong> Comprometo-me a utilizar os Equipamentos de Proteção Individual (EPIs) fornecidos gratuitamente pela empresa apenas para a finalidade a que se destinam.</p>
             <p><strong>2. Guarda e Conservação:</strong> Responsabilizo-me pela guarda, higienização e conservação diária dos equipamentos retirados sob minha matrícula e crachá.</p>
@@ -922,17 +918,34 @@ function abrirFichaPdf() {
         }
 
         async function assinarTermoNr6() {
-            const res = await fetch('../backend/aceitar_termo.php', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ usuario_id: usuarioConectado.id })
-            });
-            if (res.ok) {
-                document.getElementById('modalTermoNr6').classList.add('hidden');
-                location.reload();
-            }
-        }
+    const btn = document.getElementById('btnConfirmarTermo');
+    btn.disabled = true;
+    btn.innerText = 'Registrando assinatura...';
 
+    try {
+        const res = await fetch('../backend/aceitar_termo.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ usuario_id: usuarioConectado.id })
+        });
+        const data = await res.json();
+
+        if (res.ok && data.status === 'ok') {
+            usuarioConectado.termo_aceito = 1;
+            localStorage.setItem('usuarioConectado', JSON.stringify(usuarioConectado));
+            document.getElementById('modalTermoNr6').classList.add('hidden');
+            location.reload();
+        } else {
+            alert(data.mensagem || 'Erro ao registrar assinatura do termo.');
+            btn.disabled = false;
+            btn.innerText = 'Assinar Digitalmente e Acessar Painel';
+        }
+    } catch (err) {
+        alert('Falha de comunicação com o servidor ao assinar o termo.');
+        btn.disabled = false;
+        btn.innerText = 'Assinar Digitalmente e Acessar Painel';
+    }
+}
         async function carregarChamadosSenha() {
             const box = document.getElementById('boxChamadosSenha');
             const lista = document.getElementById('listaChamadosSenha');
