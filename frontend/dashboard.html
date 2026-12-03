@@ -303,7 +303,14 @@
             <form onsubmit="salvarNovaSenha(event)" class="space-y-4">
                 <div>
                     <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Nova Senha</label>
-                    <input type="password" id="novaSenha" class="w-full border p-2.5 rounded-lg text-sm" required>
+                    <input type="password" id="novaSenha" oninput="validarRequisitosSenha(this.value)" class="w-full border p-2.5 rounded-lg text-sm" required>
+                    <div id="requisitos-senha" class="mt-2 text-xs bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-1">
+                        <div class="font-bold text-slate-700 mb-1">Requisitos da nova senha:</div>
+                        <div id="req-tam" style="color: #dc2626;">✖ Mínimo de 8 caracteres</div>
+                        <div id="req-mai" style="color: #dc2626;">✖ Pelo menos 1 letra maiúscula (A-Z)</div>
+                        <div id="req-num" style="color: #dc2626;">✖ Pelo menos 1 número (0-9)</div>
+                        <div id="req-esp" style="color: #dc2626;">✖ Pelo menos 1 caractere especial (@, #, !, $, %)</div>
+                    </div>
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Confirme a Nova Senha</label>
@@ -872,22 +879,59 @@
             fecharModalUsuario(); carregarUsuarios();
         }
 
-        async function salvarEpi(e) {
-            e.preventDefault();
-            const dados = { nome: document.getElementById('epiNome').value, quantidade: document.getElementById('epiQuantidade').value, estoque_minimo: document.getElementById('epiEstoqueMinimo').value };
-            await fetch('../backend/epis.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dados) });
-            fecharModalEpi(); carregarEpis();
+        function validarRequisitosSenha(senha) {
+        const regras = [
+            { id: 'req-tam', ok: senha.length >= 8, texto: 'Mínimo de 8 caracteres' },
+            { id: 'req-mai', ok: /[A-Z]/.test(senha), texto: 'Pelo menos 1 letra maiúscula (A-Z)' },
+            { id: 'req-num', ok: /[0-9]/.test(senha), texto: 'Pelo menos 1 número (0-9)' },
+            { id: 'req-esp', ok: /[\W_]/.test(senha), texto: 'Pelo menos 1 caractere especial (@, #, !, $, %)' }
+        ];
+
+        let tudoOk = true;
+        regras.forEach(r => {
+            const el = document.getElementById(r.id);
+            if (!el) return;
+            el.style.color = r.ok ? '#16a34a' : '#dc2626';
+            el.textContent = (r.ok ? '✔ ' : '✖ ') + r.texto;
+            if (!r.ok) tudoOk = false;
+        });
+
+        return tudoOk;
+    }
+
+    async function salvarNovaSenha(e) {
+        e.preventDefault();
+        const novaSenha = document.getElementById('novaSenha').value;
+        const confirmaSenha = document.getElementById('confirmaSenha').value;
+
+        if (novaSenha !== confirmaSenha) {
+            alert('As senhas digitadas não coincidem.');
+            return;
         }
 
-        async function salvarNovaSenha(e) {
-            e.preventDefault();
-            const novaSenha = document.getElementById('novaSenha').value;
-            await fetch('../backend/mudar_senha.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: usuarioConectado.id, nova_senha: novaSenha }) });
-            usuarioConectado.primeiro_acesso = 0;
-            localStorage.setItem('usuarioConectado', JSON.stringify(usuarioConectado));
-            window.location.reload();
+        if (!validarRequisitosSenha(novaSenha)) {
+            alert('A nova senha ainda não atende a todos os requisitos de segurança.');
+            return;
         }
 
+        const res = await fetch('../backend/mudar_senha.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: usuarioConectado.id, nova_senha: novaSenha })
+        });
+
+        const dados = await res.json();
+
+        if (!res.ok || dados.status !== 'ok') {
+            alert(dados.mensagem || 'Erro ao atualizar a senha.');
+            return;
+        }
+
+        usuarioConectado.primeiro_acesso = 0;
+        localStorage.setItem('usuarioConectado', JSON.stringify(usuarioConectado));
+        window.location.reload();
+    }
+   
         function desconectar() { localStorage.removeItem('usuarioConectado'); window.location.href = 'login.html'; }
         async function carregarSelectFichaPdf() {
     const select = document.getElementById('selectFuncionarioFicha');
@@ -970,24 +1014,367 @@ function abrirFichaPdf() {
                             <span class="text-slate-600">(${c.identificador} • ${c.setor})</span>
                             <span class="text-slate-500 block">Motivo: ${c.observacao || 'Esquecimento de senha'} • ${dataBR}</span>
                         </div>
-                        <button onclick="resetarSenhaTi(${c.id}, ${c.usuario_id}, '${c.usuario_nome}')" class="bg-[#0a255c] hover:bg-[#061739] text-white font-bold px-3 py-1.5 rounded-lg transition">
-                            Resetar para 123456
-                        </button>
-                    </div>
-                `;
-            });
-        }
+                            <div class="flex items-center gap-2">
+                                <button onclick="resetarSenhaTi(${c.id}, ${c.usuario_id}, '${c.usuario_nome}')" class="bg-[#0a255c] hover:bg-[#061739] text-white font-bold px-3 py-1.5 rounded-lg transition">
+                                    Resetar para 123456
+                                </button>
+                                <button onclick="negarChamadoSenha(${c.id}, '${c.usuario_nome}')" class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded-lg transition">
+                                    Negar
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                });
+            }
 
-        async function resetarSenhaTi(chamadoId, usuarioId, nome) {
-            if (!confirm(`Confirmar reset da senha de ${nome} para 123456?`)) return;
-            await fetch('../backend/recuperar_senha.php', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ acao: 'resetar', chamado_id: chamadoId, usuario_id: usuarioId })
-            });
-            alert(`Senha de ${nome} redefinida para 123456.`);
-            carregarChamadosSenha();
-        }   
+            async function resetarSenhaTi(chamadoId, usuarioId, nome) {
+                if (!confirm(`Confirmar reset da senha de ${nome} para 123456?`)) return;
+                await fetch('../backend/recuperar_senha.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ acao: 'resetar', chamado_id: chamadoId, usuario_id: usuarioId })
+                });
+                alert(`Senha de ${nome} redefinida para 123456.`);
+                carregarChamadosSenha();
+            }
+
+            async function negarChamadoSenha(chamadoId, nome) {
+                if (!confirm(`Deseja negar a solicitação de senha de ${nome}?`)) return;
+                await fetch('../backend/recuperar_senha.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ acao: 'negar', chamado_id: chamadoId })
+                });
+                alert(`Solicitação de ${nome} marcada como negada.`);
+                carregarChamadosSenha();
+            }
     </script>
+    <!-- ==================== WIDGET DE ACESSIBILIDADE PCD ==================== -->
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden;">
+    <defs>
+        <!-- Protanopia (Cegueira ao Vermelho) -->
+        <filter id="filtro-protanopia">
+            <feColorMatrix type="matrix" values="0.567,0.433,0,0,0  0.558,0.442,0,0,0  0,0.242,0.758,0,0  0,0,0,1,0"/>
+        </filter>
+        <!-- Deuteranopia (Cegueira ao Verde) -->
+        <filter id="filtro-deuteranopia">
+            <feColorMatrix type="matrix" values="0.625,0.375,0,0,0  0.7,0.3,0,0,0  0,0.3,0.7,0,0  0,0,0,1,0"/>
+        </filter>
+        <!-- Tritanopia (Cegueira ao Azul) -->
+        <filter id="filtro-tritanopia">
+            <feColorMatrix type="matrix" values="0.95,0.05,0,0,0  0,0.433,0.567,0,0  0,0.475,0.525,0,0  0,0,0,1,0"/>
+        </filter>
+    </defs>
+</svg>
+
+<style>
+    /* Modos de Daltonismo e Monocromático (aplicados no html para manter modais fixos intactos) */
+    html.acess-protanopia { filter: url(#filtro-protanopia); }
+    html.acess-deuteranopia { filter: url(#filtro-deuteranopia); }
+    html.acess-tritanopia { filter: url(#filtro-tritanopia); }
+    html.acess-grayscale { filter: grayscale(100%); }
+
+    /* Alto Contraste */
+    html.acess-alto-contraste body,
+    html.acess-alto-contraste div,
+    html.acess-alto-contraste section,
+    html.acess-alto-contraste table,
+    html.acess-alto-contraste thead,
+    html.acess-alto-contraste tbody,
+    html.acess-alto-contraste tr,
+    html.acess-alto-contraste td,
+    html.acess-alto-contraste th,
+    html.acess-alto-contraste header,
+    html.acess-alto-contraste nav {
+        background-color: #000000 !important;
+        color: #ffff00 !important;
+        border-color: #ffffff !important;
+    }
+    html.acess-alto-contraste button,
+    html.acess-alto-contraste a,
+    html.acess-alto-contraste select,
+    html.acess-alto-contraste input {
+        background-color: #111111 !important;
+        color: #00ffff !important;
+        border: 2px solid #ffff00 !important;
+    }
+
+    /* Modo Escuro Suave */
+    html.acess-modo-escuro {
+        filter: invert(90%) hue-rotate(180deg);
+    }
+    html.acess-modo-escuro img,
+    html.acess-modo-escuro svg {
+        filter: invert(100%) hue-rotate(180deg);
+    }
+
+    /* Fonte para Dislexia e Espaçamento Ampliado */
+    html.acess-fonte-dislexia * {
+        font-family: Verdana, Arial, Helvetica, sans-serif !important;
+        letter-spacing: 0.06em !important;
+        word-spacing: 0.14em !important;
+        line-height: 1.65 !important;
+    }
+
+    /* Destaque de Botões, Links e Foco de Teclado */
+    html.acess-destacar-interativos button,
+    html.acess-destacar-interativos a,
+    html.acess-destacar-interativos select,
+    html.acess-destacar-interativos input {
+        outline: 2px solid #2563eb !important;
+        outline-offset: 2px !important;
+    }
+    html.acess-destacar-interativos *:focus {
+        outline: 4px solid #f59e0b !important;
+        outline-offset: 3px !important;
+    }
+
+    /* Cursor Ampliado */
+    html.acess-cursor-grande,
+    html.acess-cursor-grande * {
+        cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 24 24'%3E%3Cpath fill='%230a255c' stroke='%23ffffff' stroke-width='2' d='M4 2l16 10-7 2 4 7-3 1-4-7-6 5z'/%3E%3C/svg%3E") 4 2, auto !important;
+    }
+
+    /* Pausar Animações e Transições */
+    html.acess-sem-animacao *,
+    html.acess-sem-animacao *::before,
+    html.acess-sem-animacao *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+
+    /* Régua Guia de Leitura */
+    #guiaLeituraPcd {
+        position: fixed;
+        left: 0;
+        width: 100%;
+        height: 36px;
+        background: rgba(250, 204, 21, 0.25);
+        border-top: 2px solid #eab308;
+        border-bottom: 2px solid #eab308;
+        pointer-events: none;
+        z-index: 9998;
+        display: none;
+        transform: translateY(-50%);
+    }
+</style>
+
+<!-- Régua de leitura -->
+<div id="guiaLeituraPcd" aria-hidden="true"></div>
+
+<!-- Botão Flutuante de Acessibilidade (Canto Inferior Esquerdo) -->
+<div id="widgetAcessibilidade" class="fixed bottom-5 left-5 z-50 font-sans">
+    <button
+        type="button"
+        onclick="alternarPainelAcessibilidade()"
+        aria-label="Abrir menu de acessibilidade"
+        title="Opções de Acessibilidade"
+        class="flex items-center gap-2 bg-[#0a255c] hover:bg-[#061739] text-white font-bold px-4 py-3 rounded-full shadow-xl border-2 border-amber-400 transition focus:outline-none focus:ring-4 focus:ring-amber-300"
+    >
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-amber-400" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm9 7h-6v13h-2v-6h-2v6H9V9H3V7h18v2z"/>
+        </svg>
+        <span class="text-xs uppercase tracking-wider">Acessibilidade</span>
+    </button>
+
+    <!-- Painel de Opções -->
+    <div
+        id="painelAcessibilidade"
+        role="dialog"
+        aria-label="Configurações de Acessibilidade"
+        class="hidden mt-3 w-80 max-h-[80vh] overflow-y-auto bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 p-4 space-y-4"
+    >
+        <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+            <div>
+                <h3 class="text-sm font-extrabold text-[#0a255c]">Acessibilidade & Inclusão</h3>
+                <p class="text-[11px] text-slate-500">Ajuste visual, fontes e filtros PCD</p>
+            </div>
+            <button type="button" onclick="alternarPainelAcessibilidade()" class="text-slate-400 hover:text-slate-700 font-bold text-lg px-2" aria-label="Fechar painel">&times;</button>
+        </div>
+
+        <!-- 1. Tamanho da Fonte -->
+        <div>
+            <p class="text-xs font-bold text-slate-700 mb-1.5">Tamanho do Texto (<span id="labelTamanhoFonte">100%</span>)</p>
+            <div class="grid grid-cols-3 gap-2">
+                <button type="button" onclick="alterarTamanhoFonte(-10)" class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold py-1.5 rounded-lg text-xs">A-</button>
+                <button type="button" onclick="resetarTamanhoFonte()" class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold py-1.5 rounded-lg text-xs">100%</button>
+                <button type="button" onclick="alterarTamanhoFonte(10)" class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold py-1.5 rounded-lg text-xs">A+</button>
+            </div>
+        </div>
+
+        <!-- 2. Cores e Contraste -->
+        <div>
+            <p class="text-xs font-bold text-slate-700 mb-1.5">Contraste & Tema</p>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+                <button type="button" onclick="definirTemaAcessibilidade('padrao')" class="border border-slate-300 hover:bg-slate-100 py-1.5 px-2 rounded-lg font-semibold">Padrão</button>
+                <button type="button" onclick="definirTemaAcessibilidade('escuro')" class="border border-slate-300 hover:bg-slate-100 py-1.5 px-2 rounded-lg font-semibold">Modo Escuro</button>
+                <button type="button" onclick="definirTemaAcessibilidade('alto-contraste')" class="col-span-2 bg-black text-yellow-300 border border-yellow-400 py-1.5 px-2 rounded-lg font-bold">Alto Contraste (Baixa Visão)</button>
+            </div>
+        </div>
+
+        <!-- 3. Filtros para Daltonismo -->
+        <div>
+            <label for="selectDaltonismo" class="block text-xs font-bold text-slate-700 mb-1">Modo Daltonismo</label>
+            <select id="selectDaltonismo" onchange="definirDaltonismo(this.value)" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-slate-800">
+                <option value="nenhum">Nenhum (Cores Originais)</option>
+                <option value="protanopia">Protanopia (Dificuldade com Vermelho)</option>
+                <option value="deuteranopia">Deuteranopia (Dificuldade com Verde)</option>
+                <option value="tritanopia">Tritanopia (Dificuldade com Azul)</option>
+                <option value="grayscale">Acromatopsia (Escala de Cinza)</option>
+            </select>
+        </div>
+
+        <!-- 4. Fontes & Recursos PCD -->
+        <div class="space-y-2 pt-1 border-t border-slate-100">
+            <p class="text-xs font-bold text-slate-700">Tipografia & Recursos PCD</p>
+
+            <label class="flex items-center justify-between text-xs cursor-pointer">
+                <span>Fonte para Dislexia & Espaçamento</span>
+                <input type="checkbox" id="chkDislexia" onchange="alternarOpcaoPcd('dislexia', this.checked)" class="rounded text-[#0a255c]">
+            </label>
+
+            <label class="flex items-center justify-between text-xs cursor-pointer">
+                <span>Régua / Guia de Leitura</span>
+                <input type="checkbox" id="chkGuiaLeitura" onchange="alternarOpcaoPcd('guiaLeitura', this.checked)" class="rounded text-[#0a255c]">
+            </label>
+
+            <label class="flex items-center justify-between text-xs cursor-pointer">
+                <span>Destacar Botões, Campos & Foco</span>
+                <input type="checkbox" id="chkDestaque" onchange="alternarOpcaoPcd('destaque', this.checked)" class="rounded text-[#0a255c]">
+            </label>
+
+            <label class="flex items-center justify-between text-xs cursor-pointer">
+                <span>Cursor Ampliado</span>
+                <input type="checkbox" id="chkCursor" onchange="alternarOpcaoPcd('cursor', this.checked)" class="rounded text-[#0a255c]">
+            </label>
+
+            <label class="flex items-center justify-between text-xs cursor-pointer">
+                <span>Pausar Animações (Sensibilidade)</span>
+                <input type="checkbox" id="chkSemAnimacao" onchange="alternarOpcaoPcd('semAnimacao', this.checked)" class="rounded text-[#0a255c]">
+            </label>
+        </div>
+
+        <!-- Restaurar Padrão -->
+        <button
+            type="button"
+            onclick="restaurarTudoAcessibilidade()"
+            class="w-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold py-2 rounded-lg text-xs transition"
+        >
+            Restaurar Padrão Original
+        </button>
+    </div>
+</div>
+
+<script>
+    const CHAVE_ACESSIBILIDADE = 'epiCertoAcessibilidade';
+
+    let configAcessibilidade = JSON.parse(localStorage.getItem(CHAVE_ACESSIBILIDADE)) || {
+        tamanhoFonte: 100,
+        tema: 'padrao',
+        daltonismo: 'nenhum',
+        dislexia: false,
+        guiaLeitura: false,
+        destaque: false,
+        cursor: false,
+        semAnimacao: false
+    };
+
+    function alternarPainelAcessibilidade() {
+        const painel = document.getElementById('painelAcessibilidade');
+        painel.classList.toggle('hidden');
+    }
+
+    function aplicarConfiguracoesAcessibilidade() {
+        const html = document.documentElement;
+
+        // 1. Tamanho da fonte (Tailwind usa rem, então alterar fontSize do html escala toda a página)
+        html.style.fontSize = configAcessibilidade.tamanhoFonte + '%';
+        const lblFonte = document.getElementById('labelTamanhoFonte');
+        if (lblFonte) lblFonte.textContent = configAcessibilidade.tamanhoFonte + '%';
+
+        // 2. Tema / Contraste
+        html.classList.remove('acess-modo-escuro', 'acess-alto-contraste');
+        if (configAcessibilidade.tema === 'escuro') html.classList.add('acess-modo-escuro');
+        if (configAcessibilidade.tema === 'alto-contraste') html.classList.add('acess-alto-contraste');
+
+        // 3. Daltonismo
+        html.classList.remove('acess-protanopia', 'acess-deuteranopia', 'acess-tritanopia', 'acess-grayscale');
+        if (configAcessibilidade.daltonismo !== 'nenhum') {
+            html.classList.add('acess-' + configAcessibilidade.daltonismo);
+        }
+        const selDalt = document.getElementById('selectDaltonismo');
+        if (selDalt) selDalt.value = configAcessibilidade.daltonismo;
+
+        // 4. Opções extras PCD
+        html.classList.toggle('acess-fonte-dislexia', !!configAcessibilidade.dislexia);
+        html.classList.toggle('acess-destacar-interativos', !!configAcessibilidade.destaque);
+        html.classList.toggle('acess-cursor-grande', !!configAcessibilidade.cursor);
+        html.classList.toggle('acess-sem-animacao', !!configAcessibilidade.semAnimacao);
+
+        const guia = document.getElementById('guiaLeituraPcd');
+        if (guia) guia.style.display = configAcessibilidade.guiaLeitura ? 'block' : 'none';
+
+        // Sincroniza checkboxes
+        if (document.getElementById('chkDislexia')) document.getElementById('chkDislexia').checked = !!configAcessibilidade.dislexia;
+        if (document.getElementById('chkGuiaLeitura')) document.getElementById('chkGuiaLeitura').checked = !!configAcessibilidade.guiaLeitura;
+        if (document.getElementById('chkDestaque')) document.getElementById('chkDestaque').checked = !!configAcessibilidade.destaque;
+        if (document.getElementById('chkCursor')) document.getElementById('chkCursor').checked = !!configAcessibilidade.cursor;
+        if (document.getElementById('chkSemAnimacao')) document.getElementById('chkSemAnimacao').checked = !!configAcessibilidade.semAnimacao;
+
+        localStorage.setItem(CHAVE_ACESSIBILIDADE, JSON.stringify(configAcessibilidade));
+    }
+
+    function alterarTamanhoFonte(delta) {
+        const novo = Math.min(150, Math.max(80, configAcessibilidade.tamanhoFonte + delta));
+        configAcessibilidade.tamanhoFonte = novo;
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    function resetarTamanhoFonte() {
+        configAcessibilidade.tamanhoFonte = 100;
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    function definirTemaAcessibilidade(tema) {
+        configAcessibilidade.tema = tema;
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    function definirDaltonismo(tipo) {
+        configAcessibilidade.daltonismo = tipo;
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    function alternarOpcaoPcd(chave, ativo) {
+        configAcessibilidade[chave] = ativo;
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    function restaurarTudoAcessibilidade() {
+        configAcessibilidade = {
+            tamanhoFonte: 100,
+            tema: 'padrao',
+            daltonismo: 'nenhum',
+            dislexia: false,
+            guiaLeitura: false,
+            destaque: false,
+            cursor: false,
+            semAnimacao: false
+        };
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    // Move a régua de leitura conforme o mouse
+    document.addEventListener('mousemove', (e) => {
+        if (!configAcessibilidade.guiaLeitura) return;
+        const guia = document.getElementById('guiaLeituraPcd');
+        if (guia) guia.style.top = e.clientY + 'px';
+    });
+
+    // Aplica imediatamente ao carregar a página
+    aplicarConfiguracoesAcessibilidade();
+</script>
+<!-- ==================== FIM WIDGET DE ACESSIBILIDADE ==================== -->
 </body>
 </html>

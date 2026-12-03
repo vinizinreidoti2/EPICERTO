@@ -281,5 +281,456 @@
             document.getElementById('resultadoChamadoTi').style.display = 'block';
         }
     </script>
+    <!-- ==================== WIDGET DE ACESSIBILIDADE PCD (INDEPENDENTE) ==================== -->
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden;">
+    <defs>
+        <filter id="filtro-protanopia">
+            <feColorMatrix type="matrix" values="0.567,0.433,0,0,0  0.558,0.442,0,0,0  0,0.242,0.758,0,0  0,0,0,1,0"/>
+        </filter>
+        <filter id="filtro-deuteranopia">
+            <feColorMatrix type="matrix" values="0.625,0.375,0,0,0  0.7,0.3,0,0,0  0,0.3,0.7,0,0  0,0,0,1,0"/>
+        </filter>
+        <filter id="filtro-tritanopia">
+            <feColorMatrix type="matrix" values="0.95,0.05,0,0,0  0,0.433,0.567,0,0  0,0.475,0.525,0,0  0,0,0,1,0"/>
+        </filter>
+    </defs>
+</svg>
+
+<style>
+    /* Filtros de Daltonismo e Temas */
+    html.acess-protanopia { filter: url(#filtro-protanopia); }
+    html.acess-deuteranopia { filter: url(#filtro-deuteranopia); }
+    html.acess-tritanopia { filter: url(#filtro-tritanopia); }
+    html.acess-grayscale { filter: grayscale(100%); }
+
+    html.acess-alto-contraste body,
+    html.acess-alto-contraste div,
+    html.acess-alto-contraste form {
+        background-color: #000000 !important;
+        color: #ffff00 !important;
+        border-color: #ffffff !important;
+    }
+    html.acess-alto-contraste button,
+    html.acess-alto-contraste a,
+    html.acess-alto-contraste select,
+    html.acess-alto-contraste input {
+        background-color: #111111 !important;
+        color: #00ffff !important;
+        border: 2px solid #ffff00 !important;
+    }
+
+    html.acess-modo-escuro { filter: invert(90%) hue-rotate(180deg); }
+    html.acess-modo-escuro img,
+    html.acess-modo-escuro svg { filter: invert(100%) hue-rotate(180deg); }
+
+    html.acess-fonte-dislexia * {
+        font-family: Verdana, Arial, Helvetica, sans-serif !important;
+        letter-spacing: 0.06em !important;
+        word-spacing: 0.14em !important;
+        line-height: 1.65 !important;
+    }
+
+    html.acess-destacar-interativos button,
+    html.acess-destacar-interativos a,
+    html.acess-destacar-interativos select,
+    html.acess-destacar-interativos input {
+        outline: 2px solid #2563eb !important;
+        outline-offset: 2px !important;
+    }
+    html.acess-destacar-interativos *:focus {
+        outline: 4px solid #f59e0b !important;
+        outline-offset: 3px !important;
+    }
+
+    html.acess-cursor-grande,
+    html.acess-cursor-grande * {
+        cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 24 24'%3E%3Cpath fill='%230a255c' stroke='%23ffffff' stroke-width='2' d='M4 2l16 10-7 2 4 7-3 1-4-7-6 5z'/%3E%3C/svg%3E") 4 2, auto !important;
+    }
+
+    html.acess-sem-animacao *,
+    html.acess-sem-animacao *::before,
+    html.acess-sem-animacao *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+
+    /* Estilos próprios do Widget (não depende de Tailwind) */
+    #guiaLeituraPcd {
+        position: fixed;
+        left: 0;
+        width: 100%;
+        height: 36px;
+        background: rgba(250, 204, 21, 0.25);
+        border-top: 2px solid #eab308;
+        border-bottom: 2px solid #eab308;
+        pointer-events: none;
+        z-index: 9998;
+        display: none;
+        transform: translateY(-50%);
+    }
+
+    #widgetAcessibilidade {
+        position: fixed;
+        bottom: 20px;
+        left: 20px;
+        z-index: 9999;
+        font-family: 'Segoe UI', Arial, sans-serif;
+    }
+
+    #btnAbrirAcessibilidade {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background-color: #0a255c;
+        color: #ffffff;
+        font-weight: 700;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        padding: 12px 18px;
+        border-radius: 9999px;
+        border: 2px solid #fbbf24;
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+        cursor: pointer;
+    }
+
+    #btnAbrirAcessibilidade:hover {
+        background-color: #061739;
+    }
+
+    #btnAbrirAcessibilidade svg {
+        width: 20px;
+        height: 20px;
+        fill: #fbbf24;
+        flex-shrink: 0;
+    }
+
+    #painelAcessibilidade {
+        display: none;
+        position: absolute;
+        bottom: 58px;
+        left: 0;
+        width: 310px;
+        max-height: 78vh;
+        overflow-y: auto;
+        background-color: #ffffff;
+        color: #1e293b;
+        border-radius: 16px;
+        border: 1px solid #cbd5e1;
+        box-shadow: 0 20px 35px rgba(0, 0, 0, 0.35);
+        padding: 16px;
+        box-sizing: border-box;
+    }
+
+    #painelAcessibilidade.aberto {
+        display: block;
+    }
+
+    .acess-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-bottom: 1px solid #e2e8f0;
+        padding-bottom: 8px;
+        margin-bottom: 12px;
+    }
+
+    .acess-header h3 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 800;
+        color: #0a255c;
+    }
+
+    .acess-header p {
+        margin: 2px 0 0;
+        font-size: 11px;
+        color: #64748b;
+    }
+
+    .acess-fechar {
+        background: none;
+        border: none;
+        font-size: 20px;
+        font-weight: bold;
+        color: #64748b;
+        cursor: pointer;
+        padding: 0 6px;
+    }
+
+    .acess-bloco {
+        margin-bottom: 12px;
+    }
+
+    .acess-titulo {
+        display: block;
+        font-size: 12px;
+        font-weight: 700;
+        color: #334155;
+        margin-bottom: 6px;
+    }
+
+    .acess-grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+    }
+
+    .acess-grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 6px;
+    }
+
+    .acess-btn {
+        background-color: #f1f5f9;
+        color: #1e293b;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        padding: 7px 8px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .acess-btn:hover {
+        background-color: #e2e8f0;
+    }
+
+    .acess-btn-contraste {
+        grid-column: span 2;
+        background-color: #000000;
+        color: #fde047;
+        border: 1px solid #facc15;
+        border-radius: 8px;
+        padding: 7px 8px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+    }
+
+    #selectDaltonismo {
+        width: 100%;
+        padding: 7px 8px;
+        font-size: 12px;
+        border-radius: 8px;
+        border: 1px solid #cbd5e1;
+        background-color: #ffffff;
+        color: #1e293b;
+    }
+
+    .acess-check {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 12px;
+        margin-bottom: 7px;
+        cursor: pointer;
+        color: #1e293b;
+    }
+
+    .acess-btn-reset {
+        width: 100%;
+        background-color: #fff1f2;
+        color: #be123c;
+        border: 1px solid #fecdd3;
+        border-radius: 8px;
+        padding: 8px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        margin-top: 4px;
+    }
+
+    .acess-btn-reset:hover {
+        background-color: #ffe4e6;
+    }
+</style>
+
+<div id="guiaLeituraPcd" aria-hidden="true"></div>
+
+<div id="widgetAcessibilidade">
+    <button type="button" id="btnAbrirAcessibilidade" onclick="alternarPainelAcessibilidade()" aria-label="Abrir menu de acessibilidade">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M12 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm9 7h-6v13h-2v-6h-2v6H9V9H3V7h18v2z"/>
+        </svg>
+        <span>Acessibilidade</span>
+    </button>
+
+    <div id="painelAcessibilidade" role="dialog" aria-label="Configurações de Acessibilidade">
+        <div class="acess-header">
+            <div>
+                <h3>Acessibilidade & Inclusão</h3>
+                <p>Ajuste visual, fontes e filtros PCD</p>
+            </div>
+            <button type="button" class="acess-fechar" onclick="alternarPainelAcessibilidade()" aria-label="Fechar painel">&times;</button>
+        </div>
+
+        <div class="acess-bloco">
+            <span class="acess-titulo">Tamanho do Texto (<span id="labelTamanhoFonte">100%</span>)</span>
+            <div class="acess-grid-3">
+                <button type="button" class="acess-btn" onclick="alterarTamanhoFonte(-10)">A-</button>
+                <button type="button" class="acess-btn" onclick="resetarTamanhoFonte()">100%</button>
+                <button type="button" class="acess-btn" onclick="alterarTamanhoFonte(10)">A+</button>
+            </div>
+        </div>
+
+        <div class="acess-bloco">
+            <span class="acess-titulo">Contraste & Tema</span>
+            <div class="acess-grid-2">
+                <button type="button" class="acess-btn" onclick="definirTemaAcessibilidade('padrao')">Padrão</button>
+                <button type="button" class="acess-btn" onclick="definirTemaAcessibilidade('escuro')">Modo Escuro</button>
+                <button type="button" class="acess-btn-contraste" onclick="definirTemaAcessibilidade('alto-contraste')">Alto Contraste (Baixa Visão)</button>
+            </div>
+        </div>
+
+        <div class="acess-bloco">
+            <label for="selectDaltonismo" class="acess-titulo">Modo Daltonismo</label>
+            <select id="selectDaltonismo" onchange="definirDaltonismo(this.value)">
+                <option value="nenhum">Nenhum (Cores Originais)</option>
+                <option value="protanopia">Protanopia (Dificuldade com Vermelho)</option>
+                <option value="deuteranopia">Deuteranopia (Dificuldade com Verde)</option>
+                <option value="tritanopia">Tritanopia (Dificuldade com Azul)</option>
+                <option value="grayscale">Acromatopsia (Escala de Cinza)</option>
+            </select>
+        </div>
+
+        <div class="acess-bloco" style="border-top: 1px solid #f1f5f9; padding-top: 10px;">
+            <span class="acess-titulo">Tipografia & Recursos PCD</span>
+
+            <label class="acess-check">
+                <span>Fonte para Dislexia & Espaçamento</span>
+                <input type="checkbox" id="chkDislexia" onchange="alternarOpcaoPcd('dislexia', this.checked)">
+            </label>
+
+            <label class="acess-check">
+                <span>Régua / Guia de Leitura</span>
+                <input type="checkbox" id="chkGuiaLeitura" onchange="alternarOpcaoPcd('guiaLeitura', this.checked)">
+            </label>
+
+            <label class="acess-check">
+                <span>Destacar Botões, Campos & Foco</span>
+                <input type="checkbox" id="chkDestaque" onchange="alternarOpcaoPcd('destaque', this.checked)">
+            </label>
+
+            <label class="acess-check">
+                <span>Cursor Ampliado</span>
+                <input type="checkbox" id="chkCursor" onchange="alternarOpcaoPcd('cursor', this.checked)">
+            </label>
+
+            <label class="acess-check">
+                <span>Pausar Animações (Sensibilidade)</span>
+                <input type="checkbox" id="chkSemAnimacao" onchange="alternarOpcaoPcd('semAnimacao', this.checked)">
+            </label>
+        </div>
+
+        <button type="button" class="acess-btn-reset" onclick="restaurarTudoAcessibilidade()">
+            Restaurar Padrão Original
+        </button>
+    </div>
+</div>
+
+<script>
+    const CHAVE_ACESSIBILIDADE = 'epiCertoAcessibilidade';
+
+    let configAcessibilidade = JSON.parse(localStorage.getItem(CHAVE_ACESSIBILIDADE)) || {
+        tamanhoFonte: 100,
+        tema: 'padrao',
+        daltonismo: 'nenhum',
+        dislexia: false,
+        guiaLeitura: false,
+        destaque: false,
+        cursor: false,
+        semAnimacao: false
+    };
+
+    function alternarPainelAcessibilidade() {
+        document.getElementById('painelAcessibilidade').classList.toggle('aberto');
+    }
+
+    function aplicarConfiguracoesAcessibilidade() {
+        const html = document.documentElement;
+
+        html.style.fontSize = configAcessibilidade.tamanhoFonte + '%';
+        const lblFonte = document.getElementById('labelTamanhoFonte');
+        if (lblFonte) lblFonte.textContent = configAcessibilidade.tamanhoFonte + '%';
+
+        html.classList.remove('acess-modo-escuro', 'acess-alto-contraste');
+        if (configAcessibilidade.tema === 'escuro') html.classList.add('acess-modo-escuro');
+        if (configAcessibilidade.tema === 'alto-contraste') html.classList.add('acess-alto-contraste');
+
+        html.classList.remove('acess-protanopia', 'acess-deuteranopia', 'acess-tritanopia', 'acess-grayscale');
+        if (configAcessibilidade.daltonismo !== 'nenhum') {
+            html.classList.add('acess-' + configAcessibilidade.daltonismo);
+        }
+        const selDalt = document.getElementById('selectDaltonismo');
+        if (selDalt) selDalt.value = configAcessibilidade.daltonismo;
+
+        html.classList.toggle('acess-fonte-dislexia', !!configAcessibilidade.dislexia);
+        html.classList.toggle('acess-destacar-interativos', !!configAcessibilidade.destaque);
+        html.classList.toggle('acess-cursor-grande', !!configAcessibilidade.cursor);
+        html.classList.toggle('acess-sem-animacao', !!configAcessibilidade.semAnimacao);
+
+        const guia = document.getElementById('guiaLeituraPcd');
+        if (guia) guia.style.display = configAcessibilidade.guiaLeitura ? 'block' : 'none';
+
+        if (document.getElementById('chkDislexia')) document.getElementById('chkDislexia').checked = !!configAcessibilidade.dislexia;
+        if (document.getElementById('chkGuiaLeitura')) document.getElementById('chkGuiaLeitura').checked = !!configAcessibilidade.guiaLeitura;
+        if (document.getElementById('chkDestaque')) document.getElementById('chkDestaque').checked = !!configAcessibilidade.destaque;
+        if (document.getElementById('chkCursor')) document.getElementById('chkCursor').checked = !!configAcessibilidade.cursor;
+        if (document.getElementById('chkSemAnimacao')) document.getElementById('chkSemAnimacao').checked = !!configAcessibilidade.semAnimacao;
+
+        localStorage.setItem(CHAVE_ACESSIBILIDADE, JSON.stringify(configAcessibilidade));
+    }
+
+    function alterarTamanhoFonte(delta) {
+        configAcessibilidade.tamanhoFonte = Math.min(150, Math.max(80, configAcessibilidade.tamanhoFonte + delta));
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    function resetarTamanhoFonte() {
+        configAcessibilidade.tamanhoFonte = 100;
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    function definirTemaAcessibilidade(tema) {
+        configAcessibilidade.tema = tema;
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    function definirDaltonismo(tipo) {
+        configAcessibilidade.daltonismo = tipo;
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    function alternarOpcaoPcd(chave, ativo) {
+        configAcessibilidade[chave] = ativo;
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    function restaurarTudoAcessibilidade() {
+        configAcessibilidade = {
+            tamanhoFonte: 100,
+            tema: 'padrao',
+            daltonismo: 'nenhum',
+            dislexia: false,
+            guiaLeitura: false,
+            destaque: false,
+            cursor: false,
+            semAnimacao: false
+        };
+        aplicarConfiguracoesAcessibilidade();
+    }
+
+    document.addEventListener('mousemove', (e) => {
+        if (!configAcessibilidade.guiaLeitura) return;
+        const guia = document.getElementById('guiaLeituraPcd');
+        if (guia) guia.style.top = e.clientY + 'px';
+    });
+
+    aplicarConfiguracoesAcessibilidade();
+</script>
+<!-- ==================== FIM WIDGET DE ACESSIBILIDADE ==================== -->
 </body>
 </html>
