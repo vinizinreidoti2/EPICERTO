@@ -1,91 +1,81 @@
 <?php
-require_once 'db.php';
-header('Content-Type: application/json');
+header('Content-Type: application/json; charset=utf-8');
+require 'db.php';
 
-$method = $_SERVER['REQUEST_METHOD'];
+$colunas = $pdo->query("SHOW COLUMNS FROM retiradas")->fetchAll(PDO::FETCH_COLUMN);
+$colUsuario = in_array('funcionario_id', $colunas) ? 'funcionario_id' : 'usuario_id';
 
-if ($method === 'GET') {
-    $acao = $_GET['acao'] ?? 'historico';
+$funcId = trim($_GET['funcionario_id'] ?? $_GET['usuario_id'] ?? $_GET['colaborador'] ?? $_GET['id_funcionario'] ?? '');
+$epiId  = trim($_GET['epi_id'] ?? $_GET['epi'] ?? $_GET['id_epi'] ?? '');
 
-    // 1. CHECAR TRAVA DE 21 DIAS E PEDIDOS PENDENTES
-    if ($acao === 'checar_trava') {
-        $funcionario_id = intval($_GET['funcionario_id'] ?? 0);
-        $epi_nome = trim($_GET['epi_nome'] ?? '');
+$where  = [];
+$params = [];
 
-        try {
-            // A) Verifica se já existe um pedido PENDENTE para este mesmo EPI
-            $stmtPend = $pdo->prepare("SELECT id FROM solicitacoes WHERE funcionario_id = ? AND epi_nome = ? AND status = 'pendente'");
-            $stmtPend->execute([$funcionario_id, $epi_nome]);
-            if ($stmtPend->fetch()) {
-                echo json_encode([
-                    "pendente_existente" => true,
-                    "bloqueado" => true,
-                    "mensagem" => "Você já possui uma solicitação PENDENTE para este EPI. Aguarde a avaliação do gestor."
-                ]);
-                exit;
-            }
+if ($funcId !== '' && strtolower($funcId) !== 'todos' && $funcId !== '0') {
+    if (is_numeric($funcId)) {
+        $where[]  = "r.$colUsuario = ?";
+        $params[] = (int)$funcId;
+    } else {
+        $where[]  = "(u.nome LIKE ? OR r.funcionario_nome LIKE ?)";
+        $params[] = "%$funcId%";
+        $params[] = "%$funcId%";
+    }
+}
 
-            // B) Verifica se houve retirada nos últimos 21 dias (3 semanas)
-            $stmt = $pdo->prepare("SELECT data_hora FROM retiradas WHERE funcionario_id = ? AND epi_nome = ? AND data_hora >= DATE_SUB(NOW(), INTERVAL 21 DAY) ORDER BY data_hora DESC LIMIT 1");
-            $stmt->execute([$funcionario_id, $epi_nome]);
-            $ultima = $stmt->fetch();
+if ($epiId !== '' && strtolower($epiId) !== 'todos' && $epiId !== '0') {
+    if (is_numeric($epiId)) {
+        $where[]  = "r.epi_id = ?";
+        $params[] = (int)$epiId;
+    } else {
+        $where[]  = "(e.nome LIKE ? OR r.epi_nome LIKE ?)";
+        $params[] = "%$epiId%";
+        $params[] = "%$epiId%";
+    }
+}
 
-            if ($ultima) {
-                echo json_encode([
-                    "pendente_existente" => false,
-                    "bloqueado" => true,
-                    "ultima_data" => date('d/m/Y H:i', strtotime($ultima['data_hora'])),
-                    "mensagem" => "EPI retirado a menos de 21 dias. Justificativa obrigatória."
-                ]);
-            } else {
-                echo json_encode(["pendente_existente" => false, "bloqueado" => false]);
-            }
-        } catch (Exception $e) {
-            http_response_code(500);
-            echo json_encode(["status" => "erro", "mensagem" => $e->getMessage()]);
-        }
-        exit;
+$sql = "SELECT r.*, 
+               COALESCE(u.nome, r.funcionario_nome, 'Colaborador') AS nome_colab,
+               COALESCE(u.matricula, '') AS matricula_colab,
+               COALESCE(e.nome, r.epi_nome, 'EPI') AS nome_equipamento,
+               COALESCE(e.numero_ca, e.ca, r.ca, '-') AS ca_equipamento
+        FROM retiradas r
+        LEFT JOIN usuarios u ON r.$colUsuario = u.id
+        LEFT JOIN epis e ON r.epi_id = e.id";
+
+if (!empty($where)) {
+    $sql .= " WHERE " . implode(" AND ", $where);
+}
+
+$sql .= " ORDER BY r.id DESC";
+
+try {
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $resultado = [];
+    foreach ($rows as $row) {
+        $dataRaw   = $row['data_retirada'] ?? $row['data_hora'] ?? $row['criado_em'] ?? date('Y-m-d H:i:s');
+        $dataFormatada = date('d/m/Y H:i', strtotime($dataRaw));
+        $justif    = $row['justificativa'] ?? $row['motivo'] ?? 'Entrega de EPI';
+        $funcTexto = $row['matricula_colab'] ? "{$row['nome_colab']} ({$row['matricula_colab']})" : $row['nome_colab'];
+
+        $resultado[] = array_merge($row, [
+            'data_hora'        => $dataFormatada,
+            'data_retirada'    => $dataFormatada,
+            'funcionario_nome' => $funcTexto,
+            'funcionario'      => $funcTexto,
+            'epi_nome'         => $row['nome_equipamento'],
+            'epi_retirado'     => $row['nome_equipamento'],
+            'justificativa'    => $justif,
+            'motivo'           => $justif,
+            'ca'               => $row['ca_equipamento']
+        ]);
     }
 
-    // 2. DADOS PARA O GRÁFICO DE BARRAS
-    if ($acao === 'grafico') {
-        try {
-            $stmt = $pdo->query("SELECT DATE_FORMAT(data_hora, '%m/%Y') as mes, epi_nome, COUNT(*) as total FROM retiradas GROUP BY mes, epi_nome ORDER BY data_hora ASC");
-            echo json_encode($stmt->fetchAll());
-        } catch (Exception $e) {
-            http_response_code(500);
-            echo json_encode(["status" => "erro", "mensagem" => $e->getMessage()]);
-        }
-        exit;
-    }
-
-    // 3. HISTÓRICO DE RETIRADAS COM FILTROS
-    try {
-        $funcionario_id = $_GET['funcionario_id'] ?? '';
-        $epi_nome = $_GET['epi_nome'] ?? '';
-
-        $query = "SELECT * FROM retiradas WHERE 1=1";
-        $params = [];
-
-        if (!empty($funcionario_id)) {
-            $query .= " AND funcionario_id = ?";
-            $params[] = $funcionario_id;
-        }
-
-        if (!empty($epi_nome)) {
-            $query .= " AND epi_nome = ?";
-            $params[] = $epi_nome;
-        }
-
-        $query .= " ORDER BY data_hora DESC";
-        $stmt = $pdo->prepare($query);
-        $stmt->execute($params);
-
-        echo json_encode($stmt->fetchAll());
-    } catch (Exception $e) {
-        http_response_code(500);
-        echo json_encode(["status" => "erro", "mensagem" => $e->getMessage()]);
-    }
-    exit;
+    echo json_encode($resultado);
+} catch (PDOException $e) {
+    http_response_code(500);
+    echo json_encode(["status" => "erro", "mensagem" => $e->getMessage()]);
 }
 ?>

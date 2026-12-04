@@ -3,16 +3,18 @@ header('Content-Type: application/json; charset=utf-8');
 require 'db.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
+$colunas = $pdo->query("SHOW COLUMNS FROM usuarios")->fetchAll(PDO::FETCH_COLUMN);
 
-// Listar todos os utilizadores cadastrados
 if ($method === 'GET') {
     try {
-        $stmt = $pdo->query("
-            SELECT id, nome, matricula, email, perfil, setor, cracha_rfid, primeiro_acesso, termo_aceito, criado_em 
-            FROM usuarios 
-            ORDER BY nome ASC
-        ");
-        echo json_encode($stmt->fetchAll());
+        $stmt = $pdo->query("SELECT * FROM usuarios ORDER BY nome ASC");
+        $lista = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($lista as &$u) {
+            unset($u['senha']);
+            $u['perfil'] = strtolower($u['perfil'] ?? 'funcionario');
+            $u['tipo']   = $u['perfil'];
+        }
+        echo json_encode($lista);
     } catch (PDOException $e) {
         http_response_code(500);
         echo json_encode(["status" => "erro", "mensagem" => $e->getMessage()]);
@@ -20,65 +22,91 @@ if ($method === 'GET') {
     exit;
 }
 
-// Cadastrar novo utilizador (ou ações administrativas)
-if ($method === 'POST') {
-    $data = json_decode(file_get_contents('php://input'), true);
-    $acao = $data['acao'] ?? 'cadastrar';
+if ($method === 'POST' || $method === 'DELETE') {
+    $raw  = file_get_contents('php://input');
+    $json = json_decode($raw, true);
+    $data = array_merge($_GET, $_POST, is_array($json) ? $json : []);
 
-    if ($acao === 'resetar_senha') {
-        $novaSenha = password_hash('123456', PASSWORD_DEFAULT);
-        $stmt = $pdo->prepare("UPDATE usuarios SET senha = ?, primeiro_acesso = 1 WHERE id = ?");
-        $stmt->execute([$novaSenha, $data['id']]);
-        echo json_encode(["status" => "ok", "mensagem" => "Senha redefinida para 123456."]);
+    $acao = strtolower(trim($data['acao'] ?? $data['action'] ?? ''));
+    $id   = (int)($data['id'] ?? $data['usuario_id'] ?? $data['funcionario_id'] ?? 0);
+
+    // 1. EXCLUSÃO DEFINITIVA DE USUÁRIO E LOGIN
+    if (($method === 'DELETE' || $acao === 'excluir' || $acao === 'deletar') && $id > 0) {
+        try {
+            $pdo->exec("SET FOREIGN_KEY_CHECKS = 0");
+
+            // Remove solicitações pendentes vinculadas ao usuário
+            $pdo->prepare("DELETE FROM solicitacoes WHERE funcionario_id = ? AND LOWER(status) = 'pendente'")->execute([$id]);
+
+            // Apaga definitivamente o usuário e o login do banco de dados
+            $stmt = $pdo->prepare("DELETE FROM usuarios WHERE id = ?");
+            $stmt->execute([$id]);
+
+            $pdo->exec("SET FOREIGN_KEY_CHECKS = 1");
+
+            if ($stmt->rowCount() > 0) {
+                echo json_encode(["status" => "ok", "sucesso" => true]);
+            } else {
+                http_response_code(404);
+                echo json_encode(["status" => "erro", "mensagem" => "Usuário não encontrado no banco."]);
+            }
+        } catch (Throwable $e) {
+            $pdo->exec("SET FOREIGN_KEY_CHECKS = 1");
+            http_response_code(500);
+            echo json_encode(["status" => "erro", "mensagem" => $e->getMessage()]);
+        }
         exit;
     }
 
-    $nome       = trim($data['nome'] ?? '');
-    $matricula  = trim($data['matricula'] ?? '');
-    $email      = trim($data['email'] ?? '');
-    $setor      = trim($data['setor'] ?? 'Operacional');
-    $perfil     = trim($data['perfil'] ?? 'funcionario');
-    $senhaPura  = trim($data['senha'] ?? '123456');
-    $crachaRfid = trim($data['cracha_rfid'] ?? $data['rfid'] ?? '');
+    // 2. CADASTRO DE NOVO USUÁRIO
+    $nome      = trim($data['nome'] ?? '');
+    $matricula = trim($data['matricula'] ?? '');
+    $email     = trim($data['email'] ?? '');
+    $setor     = trim($data['setor'] ?? 'Operacional');
+    $perfil    = strtolower(trim($data['perfil'] ?? $data['tipo'] ?? 'funcionario'));
+    $senhaRaw  = $data['senha'] ?? '123456';
 
     if ($nome === '' || $matricula === '' || $email === '') {
         http_response_code(400);
-        echo json_encode(["status" => "erro", "mensagem" => "Preencha nome, matrícula e e-mail."]);
+        echo json_encode(["status" => "erro", "mensagem" => "Preencha Nome, Matrícula e E-mail."]);
         exit;
     }
 
-    if ($crachaRfid === '') {
-        $crachaRfid = 'RFID-' . strtoupper(substr(md5($matricula . time()), 0, 6));
-    }
-
-    $senhaHash = password_hash($senhaPura !== '' ? $senhaPura : '123456', PASSWORD_DEFAULT);
-
     try {
-        $stmt = $pdo->prepare("
-            INSERT INTO usuarios (nome, matricula, email, senha, perfil, setor, cracha_rfid, primeiro_acesso, termo_aceito)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0)
-        ");
-        $stmt->execute([
-            $nome,
-            $matricula,
-            $email,
-            $senhaHash,
-            $perfil,
-            $setor,
-            $crachaRfid
-        ]);
+        $stmtCheck = $pdo->prepare("SELECT id FROM usuarios WHERE email = ? OR matricula = ? LIMIT 1");
+        $stmtCheck->execute([$email, $matricula]);
+        if ($stmtCheck->fetch()) {
+            http_response_code(409);
+            echo json_encode(["status" => "erro", "mensagem" => "E-mail ou Matrícula já cadastrados no sistema."]);
+            exit;
+        }
 
-        echo json_encode([
-            "status"   => "ok",
-            "mensagem" => "Utilizador cadastrado com sucesso! No primeiro login será exigida a troca de senha."
-        ]);
+        $senhaHash = password_hash($senhaRaw, PASSWORD_DEFAULT);
+
+        $campos = ['nome', 'matricula', 'email', 'senha'];
+        $valores = [$nome, $matricula, $email, $senhaHash];
+
+        if (in_array('setor', $colunas)) {
+            $campos[] = 'setor';
+            $valores[] = $setor;
+        }
+        if (in_array('perfil', $colunas)) {
+            $campos[] = 'perfil';
+            $valores[] = $perfil;
+        } elseif (in_array('tipo', $colunas)) {
+            $campos[] = 'tipo';
+            $valores[] = $perfil;
+        }
+
+        $placeholders = implode(', ', array_fill(0, count($campos), '?'));
+        $sql = "INSERT INTO usuarios (" . implode(', ', $campos) . ") VALUES ($placeholders)";
+        $stmtIns = $pdo->prepare($sql);
+        $stmtIns->execute($valores);
+
+        echo json_encode(["status" => "ok", "sucesso" => true, "id" => $pdo->lastInsertId()]);
     } catch (PDOException $e) {
-        http_response_code(400);
-        $msg = ($e->getCode() == 23000)
-            ? "Já existe um utilizador com essa matrícula ou e-mail."
-            : "Erro ao cadastrar utilizador: " . $e->getMessage();
-        echo json_encode(["status" => "erro", "mensagem" => $msg]);
+        http_response_code(500);
+        echo json_encode(["status" => "erro", "mensagem" => $e->getMessage()]);
     }
     exit;
 }
-?>

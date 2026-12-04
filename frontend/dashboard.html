@@ -164,6 +164,7 @@
                                 <th class="p-4">E-mail</th>
                                 <th class="p-4">Setor</th>
                                 <th class="p-4">Perfil</th>
+                                <th class="p-4 text-center">Ações</th>
                             </tr>
                         </thead>
                         <tbody id="tabelaUsuarios" class="divide-y divide-slate-100"></tbody>
@@ -203,11 +204,10 @@
                 <form onsubmit="enviarSolicitacao(event)" class="space-y-4">
                     <div>
                         <label class="block text-xs font-bold text-slate-700 uppercase mb-1">EPI (Apenas Disponíveis)</label>
-                        <select id="solicitarEpiNome" onchange="verificarTravaTemporal(this.value)" class="w-full border border-slate-300 p-2.5 rounded-lg text-sm bg-slate-50" required>
+                        <select id="solicitarEpiName" onchange="verificarTravaTemporal(this.value || this.options[this.selectedIndex]?.text?.trim() || '')" class="w-full border border-slate-300 p-2.5 rounded-lg text-sm bg-slate-50">
                             <option value="">Selecione um EPI...</option>
                         </select>
                     </div>
-
                     <!-- ALERTA DE TRAVA DE SEGURANÇA E PENDÊNCIA -->
                     <div id="boxTravaAlerta" class="hidden bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-lg">
                         <p class="text-xs font-bold text-amber-800" id="msgTravaAlerta"></p>
@@ -226,11 +226,9 @@
                         <label class="block text-xs font-bold text-red-600 uppercase mb-1">Justificativa Obrigatória (Retirada em menos de 21 dias)</label>
                         <textarea id="solicitarJustificativa" rows="3" class="w-full border border-red-300 p-2.5 rounded-lg text-sm bg-red-50/30" placeholder="Descreva detalhadamente o motivo da solicitação antecipada..."></textarea>
                     </div>
-
-                    <button type="submit" id="btnEnviarSolicitacao" class="w-full bg-[#0a255c] hover:bg-[#061739] text-white font-bold py-3 rounded-lg text-sm transition shadow disabled:bg-slate-400">
+                    <button type="button" onclick="enviarSolicitacao(event)" id="btnEnviarSolicitacao" class="w-full bg-[#0a255c] hover:bg-[#061739] text-white font-bold py-3 rounded-lg text-sm transition shadow disabled:opacity-50">
                         ENVIAR SOLICITAÇÃO
                     </button>
-                </form>
             </div>
 
             <!-- HISTÓRICO DO FUNCIONÁRIO -->
@@ -595,12 +593,23 @@
         }
 
         async function carregarSelectEpisAtivos() {
-            const res = await fetch('../backend/epis.php?somente_ativos=1');
-            const epis = await res.json();
-            const select = document.getElementById('solicitarEpiNome');
-            select.innerHTML = '<option value="">Selecione um EPI...</option>';
-            epis.forEach(e => select.innerHTML += `<option value="${e.nome}">${e.nome} (${e.numero_ca})</option>`);
-        }
+    const res = await fetch('../backend/epis.php?somente_ativos=1');
+    const epis = await res.json();
+    const select = document.getElementById('solicitarEpiNome');
+    select.innerHTML = '<option value="">Selecione um EPI...</option>';
+
+    const hoje = new Date().toISOString().split('T')[0];
+
+    epis.forEach(e => {
+        const caVencido = e.ca_vencido === true || (e.validade_ca && e.validade_ca < hoje);
+        const inativo = e.ativo == 0 || String(e.visibilidade || e.status || '').toLowerCase() === 'inativo';
+        const semEstoque = Number(e.quantidade ?? 1) <= 0;
+
+        if (caVencido || inativo || semEstoque) return;
+
+        select.innerHTML += `<option value="${e.nome}">${e.nome}</option>`;
+    });
+}
 
         async function salvarEpi(e) {
             e.preventDefault();
@@ -654,107 +663,183 @@
         }
 
         async function carregarSelectEpisAtivos() {
-            const res = await fetch('../backend/epis.php?somente_ativos=1');
-            const epis = await res.json();
-            const select = document.getElementById('solicitarEpiNome');
-            select.innerHTML = '<option value="">Selecione um EPI...</option>';
-            epis.forEach(e => select.innerHTML += `<option value="${e.nome}">${e.nome}</option>`);
+    const res = await fetch('../backend/epis.php?somente_ativos=1');
+    const epis = await res.json();
+    const select = document.getElementById('solicitarEpiName') || document.querySelector('#painelFuncionario select');
+    if (!select) return;
+
+    select.innerHTML = '<option value="">Selecione um EPI...</option>';
+    epis.forEach(e => {
+        select.innerHTML += `<option value="${e.nome}">${e.nome}</option>`;
+    });
+}
+async function verificarTravaTemporal(epiName) {
+    const boxAlerta = document.getElementById('boxTravaAlerta');
+    const msgAlerta = document.getElementById('msgTravaAlerta');
+    const boxJustificativa = document.getElementById('campoJustificativaBox');
+    const inputJustificativa = document.getElementById('solicitarJustificativa');
+    const btnSubmit = document.getElementById('btnEnviarSolicitacao');
+
+    bloqueioTravaAtivo = false;
+    pendenciaExistente = false;
+
+    if (!epiName || epiName === 'Selecione um EPI...') {
+        boxAlerta?.classList.add('hidden');
+        boxJustificativa?.classList.add('hidden');
+        if (inputJustificativa) inputJustificativa.required = false;
+        if (btnSubmit) btnSubmit.disabled = false;
+        return;
+    }
+
+    const user = (typeof usuarioConectado !== 'undefined' && usuarioConectado)
+        ? usuarioConectado
+        : JSON.parse(localStorage.getItem('usuario') || localStorage.getItem('usuarioLogado') || '{}');
+
+    try {
+        const resSol = await fetch(`../backend/solicitacoes.php?funcionario_id=${user.id}`);
+        const minhasSol = await resSol.json();
+        const lista = Array.isArray(minhasSol) ? minhasSol : [];
+
+        const nomeAlvo = epiName.trim().toLowerCase();
+        const doMesmoEpi = lista.filter(s => {
+            const nomeItem = (s.epi_nome || s.epi_name || '').trim().toLowerCase();
+            return nomeItem === nomeAlvo;
+        });
+
+        // 1. Bloqueia se já existe solicitação PENDENTE
+        if (doMesmoEpi.some(s => (s.status || '').toLowerCase() === 'pendente')) {
+            pendenciaExistente = true;
+            if (msgAlerta) msgAlerta.innerText = "⚠️ Você já possui uma solicitação PENDENTE para este EPI. Aguarde a resposta do gestor.";
+            boxAlerta?.classList.remove('hidden');
+            boxJustificativa?.classList.add('hidden');
+            if (btnSubmit) btnSubmit.disabled = true;
+            return;
         }
 
-        async function verificarTravaTemporal(epiNome) {
-            const boxAlerta = document.getElementById('boxTravaAlerta');
-            const boxJustificativa = document.getElementById('campoJustificativaBox');
-            const btnSubmit = document.getElementById('btnEnviarSolicitacao');
+        // 2. Abre a justificativa se existe solicitação APROVADA nos últimos 21 dias
+        const aprovadas = doMesmoEpi
+            .filter(s => (s.status || '').toLowerCase() === 'aprovado')
+            .sort((a, b) => new Date(b.data_solicitacao) - new Date(a.data_solicitacao));
 
-            if (!epiNome) {
-                boxAlerta.classList.add('hidden');
-                boxJustificativa.classList.add('hidden');
-                btnSubmit.disabled = false;
-                bloqueioTravaAtivo = false;
-                pendenciaExistente = false;
-                return;
-            }
+        if (aprovadas.length > 0) {
+            const dataUltima = new Date(aprovadas[0].data_solicitacao.replace(' ', 'T'));
+            const dias = Math.floor((new Date() - dataUltima) / (1000 * 60 * 60 * 24));
 
-            const res = await fetch(`../backend/retiradas.php?acao=checar_trava&funcionario_id=${usuarioConectado.id}&epi_nome=${encodeURIComponent(epiNome)}`);
-            const data = await res.json();
-
-            if (data.pendente_existente) {
-                pendenciaExistente = true;
-                bloqueioTravaAtivo = false;
-                document.getElementById('msgTravaAlerta').innerText = data.mensagem;
-                boxAlerta.classList.remove('hidden');
-                boxJustificativa.classList.add('hidden');
-                btnSubmit.disabled = true;
-            } else if (data.bloqueado) {
-                pendenciaExistente = false;
+            if (dias < 21) {
                 bloqueioTravaAtivo = true;
-                document.getElementById('msgTravaAlerta').innerText = `Última retirada deste EPI feita em ${data.ultima_data} (menos de 21 dias). É obrigatório preencher a justificativa escrita.`;
-                boxAlerta.classList.remove('hidden');
-                boxJustificativa.classList.remove('hidden');
-                document.getElementById('solicitarJustificativa').required = true;
-                btnSubmit.disabled = false;
-            } else {
-                pendenciaExistente = false;
-                bloqueioTravaAtivo = false;
-                boxAlerta.classList.add('hidden');
-                boxJustificativa.classList.add('hidden');
-                document.getElementById('solicitarJustificativa').required = false;
-                btnSubmit.disabled = false;
+                if (msgAlerta) msgAlerta.innerText = `⚠️ Trava de 21 dias ativa (última retirada há ${dias} dia(s)). Preencha a justificativa obrigatória abaixo.`;
+                boxAlerta?.classList.remove('hidden');
+                boxJustificativa?.classList.remove('hidden');
+                if (inputJustificativa) inputJustificativa.required = true;
+                if (btnSubmit) btnSubmit.disabled = false;
+                return;
             }
         }
 
+        boxAlerta?.classList.add('hidden');
+        boxJustificativa?.classList.add('hidden');
+        if (inputJustificativa) inputJustificativa.required = false;
+        if (btnSubmit) btnSubmit.disabled = false;
+    } catch (err) {
+        console.error("Erro ao checar trava:", err);
+    }
+}
         async function enviarSolicitacao(e) {
-            e.preventDefault();
-            const btnSubmit = document.getElementById('btnEnviarSolicitacao');
-            const epi_nome = document.getElementById('solicitarEpiNome').value;
-            const motivo = document.getElementById('solicitarMotivo').value;
-            const justificativa = document.getElementById('solicitarJustificativa').value;
+    if (e) e.preventDefault();
 
-            if (pendenciaExistente) {
-                alert("Você já possui um pedido pendente para este EPI. Aguarde o gestor responder antes de tentar novamente.");
-                return;
-            }
+    try {
+        const btnSubmit = document.getElementById('btnEnviarSolicitacao') || e?.target;
+        const form = btnSubmit?.closest('form') || document.getElementById('painelFuncionario') || document;
+        const selects = form.querySelectorAll('select');
 
-            if (bloqueioTravaAtivo && !justificativa.trim()) {
-                alert("O campo de justificativa é obrigatório para retiradas com menos de 21 dias!");
-                return;
-            }
+        const selectEpi = document.getElementById('solicitarEpiName') || selects[0];
+        const selectMotivo = document.getElementById('solicitarMotivo') || selects[1];
 
-            btnSubmit.disabled = true;
-            btnSubmit.innerText = "ENVIANDO...";
-
-            try {
-                const res = await fetch('../backend/solicitacoes.php', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        funcionario_id: usuarioConectado.id,
-                        funcionario_nome: usuarioConectado.nome,
-                        epi_nome,
-                        motivo,
-                        justificativa
-                    })
-                });
-
-                const json = await res.json();
-
-                if (res.ok) {
-                    alert("Solicitação enviada com sucesso!");
-                    document.getElementById('solicitarEpiNome').value = '';
-                    document.getElementById('solicitarJustificativa').value = '';
-                    verificarTravaTemporal('');
-                    carregarMinhasSolicitacoes();
-                } else {
-                    alert(json.mensagem);
-                }
-            } catch (err) {
-                alert("Erro de conexão ao enviar solicitação.");
-            } finally {
-                btnSubmit.disabled = false;
-                btnSubmit.innerText = "ENVIAR SOLICITAÇÃO";
-            }
+        if (!selectEpi) {
+            alert("Campo de seleção de EPI não encontrado na tela.");
+            return;
         }
 
+        const textoVisivel = selectEpi.options[selectEpi.selectedIndex]?.text?.trim() || '';
+        const valorSelect  = selectEpi.value?.trim() || '';
+
+        const epi_id   = /^\d+$/.test(valorSelect) ? valorSelect : '';
+        const epi_name = (!/^\d+$/.test(valorSelect) && valorSelect !== '') ? valorSelect : textoVisivel;
+
+        const motivo = selectMotivo?.value || 'Troca por Desgaste Natural';
+        const justificativa = document.getElementById('solicitarJustificativa')?.value || '';
+
+        if (!epi_name || epi_name === 'Selecione um EPI...') {
+            alert("Selecione um EPI válido.");
+            return;
+        }
+
+        if (typeof pendenciaExistente !== 'undefined' && pendenciaExistente) {
+            alert("Você já possui um pedido pendente para este EPI. Aguarde o gestor responder antes de tentar novamente.");
+            return;
+        }
+
+        if (typeof bloqueioTravaAtivo !== 'undefined' && bloqueioTravaAtivo && !justificativa.trim()) {
+            alert("O campo de justificativa é obrigatório para retiradas com menos de 21 dias!");
+            return;
+        }
+
+        const user = (typeof usuarioConectado !== 'undefined' && usuarioConectado)
+            ? usuarioConectado
+            : JSON.parse(localStorage.getItem('usuario') || localStorage.getItem('usuarioLogado') || '{}');
+
+        if (!user || !user.id) {
+            alert("Sessão do usuário não encontrada. Clique em Sair e faça login novamente.");
+            return;
+        }
+
+        btnSubmit.disabled = true;
+        btnSubmit.innerText = "ENVIANDO...";
+
+        try {
+            const res = await fetch('../backend/solicitacoes.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    funcionario_id: user.id,
+                    funcionario_nome: user.nome || '',
+                    epi_id,
+                    epi_name,
+                    motivo,
+                    justificativa
+                })
+            });
+
+            const textoResposta = await res.text();
+            let json;
+            try {
+                json = JSON.parse(textoResposta);
+            } catch (_) {
+                alert("Erro no PHP: " + textoResposta);
+                return;
+            }
+
+            if (res.ok) {
+                alert("Solicitação enviada com sucesso!");
+                selectEpi.value = '';
+                if (document.getElementById('solicitarJustificativa')) {
+                    document.getElementById('solicitarJustificativa').value = '';
+                }
+                if (typeof verificarTravaTemporal === 'function') verificarTravaTemporal('');
+                if (typeof carregarMinhasSolicitacoes === 'function') carregarMinhasSolicitacoes();
+            } else {
+                alert(json.mensagem || "Erro ao registrar solicitação.");
+            }
+        } catch (err) {
+            alert("Erro de conexão ao enviar solicitação: " + err.message);
+        } finally {
+            btnSubmit.disabled = false;
+            btnSubmit.innerText = "ENVIAR SOLICITAÇÃO";
+        }
+    } catch (erroGeral) {
+        alert("Erro ao processar envio: " + erroGeral.message);
+    }
+}
         async function carregarFiltrosSelects() {
             const resFunc = await fetch('../backend/funcionarios.php');
             const funcs = await resFunc.json();
@@ -789,32 +874,59 @@
         }
 
         async function renderizarGraficoCompras() {
-            const res = await fetch('../backend/retiradas.php?acao=grafico');
-            const dados = await res.json();
+    const res = await fetch('../backend/retiradas.php');
+    const retiradas = await res.json();
 
-            const meses = [...new Set(dados.map(d => d.mes))];
-            const episUnicos = [...new Set(dados.map(d => d.epi_nome))];
+    const meses = [];
+    const contagem = {};
 
-            const datasets = episUnicos.map((epi, i) => {
-                const cores = ['#0a255c', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6'];
-                return {
-                    label: epi,
-                    data: meses.map(m => {
-                        const item = dados.find(d => d.mes === m && d.epi_nome === epi);
-                        return item ? parseInt(item.total) : 0;
-                    }),
-                    backgroundColor: cores[i % cores.length]
-                };
-            });
+    if (Array.isArray(retiradas)) {
+        retiradas.forEach(r => {
+            const epi = (r.epi_nome || r.equipamento || 'Outros').trim();
+            const rawData = r.data_retirada || r.data_hora || r.criado_em || '';
+            let mesAno = 'Atual';
 
-            const ctx = document.getElementById('graficoSaidas').getContext('2d');
-            if (meuGrafico) meuGrafico.destroy();
-            meuGrafico = new Chart(ctx, {
-                type: 'bar',
-                data: { labels: meses.length ? meses : ['Sem Dados'], datasets },
-                options: { responsive: true, maintainAspectRatio: false }
-            });
+            if (rawData.includes('/')) {
+                const p = rawData.split(' ')[0].split('/');
+                if (p.length === 3) mesAno = `${p[1]}/${p[2]}`;
+            } else if (rawData.includes('-')) {
+                const p = rawData.split(' ')[0].split('-');
+                if (p.length === 3) mesAno = `${p[1]}/${p[0]}`;
+            }
+
+            if (!meses.includes(mesAno)) meses.push(mesAno);
+            if (!contagem[epi]) contagem[epi] = {};
+            const qtd = Number(r.quantidade ?? 1) || 1;
+            contagem[epi][mesAno] = (contagem[epi][mesAno] || 0) + qtd;
+        });
+    }
+
+    const cores = ['#0a255c', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#06b6d4'];
+    const datasets = Object.keys(contagem).map((epi, i) => ({
+        label: epi,
+        data: meses.map(m => contagem[epi][m] || 0),
+        backgroundColor: cores[i % cores.length],
+        borderRadius: 6,
+        maxBarThickness: 60
+    }));
+
+    const ctx = document.getElementById('graficoSaidas').getContext('2d');
+    if (meuGrafico) meuGrafico.destroy();
+    meuGrafico = new Chart(ctx, {
+        type: 'bar',
+        data: { labels: meses.length ? meses : ['Sem Dados'], datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    ticks: { stepSize: 1, precision: 0 }
+                }
+            }
         }
+    });
+}
 
         function mudarAba(aba) {
             document.getElementById('secEstoque').classList.toggle('hidden', aba !== 'estoque');
@@ -860,12 +972,53 @@
         }
 
         async function carregarUsuarios() {
-            const res = await fetch('../backend/funcionarios.php');
-            const lista = await res.json();
-            const tbody = document.getElementById('tabelaUsuarios');
-            tbody.innerHTML = '';
-            lista.forEach(u => { tbody.innerHTML += `<tr><td class="p-4 font-bold text-slate-800">${u.nome}</td><td class="p-4 font-mono text-xs text-slate-600">${u.matricula}</td><td class="p-4 text-slate-600">${u.email}</td><td class="p-4 text-slate-600">${u.setor}</td><td class="p-4 uppercase font-bold text-xs text-amber-600">${u.perfil}</td></tr>`; });
+    const res = await fetch('../backend/funcionarios.php');
+    const lista = await res.json();
+    const tbody = document.getElementById('tabelaUsuarios');
+    tbody.innerHTML = '';
+
+    lista.forEach(u => {
+        const ehAtual = Number(u.id) === Number(usuarioConectado?.id);
+        const botaoAcao = ehAtual
+            ? '<span class="text-xs text-slate-400 italic">Sessão atual</span>'
+            : `<button onclick="excluirUsuario(${u.id}, '${String(u.nome).replace(/'/g, "\\'")}')" class="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition">Excluir</button>`;
+
+        tbody.innerHTML += `
+            <tr class="hover:bg-slate-50">
+                <td class="p-4 font-bold text-slate-800">${u.nome}</td>
+                <td class="p-4 font-mono text-xs text-slate-500">${u.matricula}</td>
+                <td class="p-4 text-slate-600">${u.email}</td>
+                <td class="p-4 text-slate-600">${u.setor}</td>
+                <td class="p-4 font-bold text-xs uppercase text-amber-600">${u.perfil}</td>
+                <td class="p-4 text-center">${botaoAcao}</td>
+            </tr>
+        `;
+    });
+}
+
+async function excluirUsuario(id, nome) {
+    if (!confirm(`Tem certeza que deseja excluir permanentemente o usuário "${nome}"?\nO login dele será removido do banco de dados.`)) {
+        return;
+    }
+
+    try {
+        const res = await fetch('../backend/funcionarios.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ acao: 'excluir', id: id })
+        });
+        const data = await res.json();
+
+        if (res.ok && (data.sucesso || data.status === 'ok')) {
+            alert('Usuário excluído com sucesso do sistema e do banco de dados!');
+            carregarUsuarios();
+        } else {
+            alert(data.mensagem || 'Erro ao excluir usuário.');
         }
+    } catch (err) {
+        alert('Erro de comunicação ao tentar excluir o usuário.');
+    }
+}
 
         function abrirModalUsuario() { document.getElementById('modalUsuario').classList.remove('hidden'); }
         function fecharModalUsuario() { document.getElementById('modalUsuario').classList.add('hidden'); }
@@ -1376,5 +1529,28 @@ function abrirFichaPdf() {
     aplicarConfiguracoesAcessibilidade();
 </script>
 <!-- ==================== FIM WIDGET DE ACESSIBILIDADE ==================== -->
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const botoesAbas = Array.from(document.querySelectorAll('button')).filter(btn =>
+        ['Estoque de EPIs', 'Análise & Decisão de Compra', 'Rastreio & Histórico', 'Gestão de Usuários', 'Solicitações Pendentes']
+          .some(titulo => btn.textContent.trim().includes(titulo))
+      );
+  
+      const classesAtiva = ['border-b-2', 'border-[#0a255c]', 'text-[#0a255c]', 'font-bold'];
+      const classesInativa = ['text-slate-500', 'hover:text-slate-800', 'font-semibold'];
+  
+      botoesAbas.forEach(botao => {
+        botao.addEventListener('click', () => {
+          botoesAbas.forEach(b => {
+            b.classList.remove(...classesAtiva, 'border-blue-900', 'border-blue-800', 'border-blue-700', 'border-blue-600', 'text-blue-900', 'text-blue-800', 'text-slate-900');
+            b.classList.add(...classesInativa);
+          });
+  
+          botao.classList.remove(...classesInativa);
+          botao.classList.add(...classesAtiva);
+        });
+      });
+    });
+  </script>
 </body>
 </html>
